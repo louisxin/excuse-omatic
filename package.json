@@ -1,0 +1,15 @@
+{
+  "name": "excuse-omatic",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "借口生成器 3000 —— 从写代码到上线服务器的 CI/CD 教程示例项目",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test",
+    "test:watch": "node --test --watch"
+  }
+}

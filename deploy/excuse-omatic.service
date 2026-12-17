@@ -1,0 +1,21 @@
+# /etc/systemd/system/excuse-omatic.service
+# 本机 node 原路径在 /home/lx/App/node/bin/node，已复制到 /usr/local/bin/node（www-data 可直接执行）
+[Unit]
+Description=excuse-omatic API (Node.js)
+After=network.target
+
+[Service]
+Type=simple
+User=www-data
+Group=www-data
+WorkingDirectory=/opt/excuse-omatic
+Environment=NODE_ENV=production
+Environment=PORT=3000
+# 前面的 "-" 表示 .env 不存在也不报错；.env 由发布流水线写入 APP_VERSION=<git sha>
+EnvironmentFile=-/opt/excuse-omatic/.env
+ExecStart=/usr/local/bin/node /opt/excuse-omatic/src/server.js
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

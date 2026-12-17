@@ -1,0 +1,91 @@
+name: CI/CD · 借口生成器
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# 同一时刻只跑一个工作流；正在跑的继续，后来的排队（排队中只保留最新一个）
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  # 单元测试跑在 GitHub 云端 runner 上：不需要访问内网，永远可用
+  test:
+    name: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 运行单元测试
+        run: node --test
+
+  # 部署跑在虚拟机里的自托管 runner 上：直接在本机操作，不需要 SSH/Secrets/known_hosts
+  deploy:
+    name: deploy
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, linux, x64]
+    environment:
+      name: production
+      url: http://192.168.211.130
+    env:
+      TARGET_SHA: ${{ github.sha }}
+      APP_DIR: /opt/excuse-omatic
+      WEB_ROOT: /var/www/excuse-omatic
+    steps:
+      - name: 取出本次推送的代码
+        uses: actions/checkout@v4
+
+      - name: 版本一致性校验（远端 main 是否已被更新的提交推进）
+        run: |
+          set -euo pipefail
+          latest="$(git ls-remote origin refs/heads/main | awk '{print $1}')"
+          if [ "$latest" != "$TARGET_SHA" ]; then
+            echo "::error::远端 main 已是 $latest，本次触发版本 $TARGET_SHA 已过期，放弃发布（交给更新的工作流）"
+            exit 1
+          fi
+          echo "版本一致：$latest"
+
+      - name: 部署后端（同步代码 → 写版本号 → 重启 → 健康检查）
+        run: |
+          set -euo pipefail
+          rsync -a --delete \
+            --exclude '.git' --exclude 'node_modules' --exclude '.env' \
+            "$GITHUB_WORKSPACE/" "$APP_DIR/"
+          printf 'APP_VERSION=%s\n' "$TARGET_SHA" > "$APP_DIR/.env"
+          sudo systemctl restart excuse-omatic
+          ok=0
+          for i in $(seq 1 15); do
+            if curl -fsS http://127.0.0.1:3000/api/health >/dev/null; then ok=1; break; fi
+            sleep 2
+          done
+          if [ "$ok" != "1" ]; then
+            echo "::error::后端健康检查失败，最近日志："
+            sudo journalctl -u excuse-omatic -n 50 --no-pager
+            exit 1
+          fi
+          echo "后端已就绪：$(curl -fsS http://127.0.0.1:3000/api/version)"
+
+      - name: 部署前端（rsync 静态文件）
+        run: |
+          set -euo pipefail
+          rsync -a --delete "$GITHUB_WORKSPACE/public/" "$WEB_ROOT/"
+
+      - name: 线上验收（经 Nginx 走真实入口，并核对版本号）
+        run: |
+          set -euo pipefail
+          curl -fsS http://127.0.0.1/api/health
+          echo
+          version="$(curl -fsS http://127.0.0.1/api/version)"
+          echo "$version"
+          echo "$version" | grep -q "\"version\":\"$TARGET_SHA\""
+          curl -fsS http://127.0.0.1/ | grep -q "借口生成器"
+          echo "线上验收通过：页面可访问，版本 = ${TARGET_SHA:0:7}"

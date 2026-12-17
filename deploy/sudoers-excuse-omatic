@@ -1,0 +1,3 @@
+# /etc/sudoers.d/excuse-omatic
+# 自托管 runner 以 lx 身份运行，只放行部署流程真正需要的两条命令
+lx ALL=(root) NOPASSWD: /usr/bin/systemctl restart excuse-omatic, /usr/bin/journalctl -u excuse-omatic *
